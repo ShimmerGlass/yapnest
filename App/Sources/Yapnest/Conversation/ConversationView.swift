@@ -102,26 +102,24 @@ struct ConversationView: View {
         )
     }
 
-    private var subtitle: Text? {
+    private var subtitle: ChatIdentity.Subtitle? {
         if let group {
-            if group.hasLeft { return Text("You left this group") }
+            if group.hasLeft { return .text(Text("You left this group")) }
             switch model.live.room(peer).phase {
-            case .joined?: return Text("\(model.live.room(peer).memberCount) members")
-            case .failed(let reason)?: return Text(reason)
-            case .joining?, nil: return joinIsSlow ? Text("Joining…") : nil
+            case .joined?: return .text(Text("\(model.live.room(peer).memberCount) members"))
+            case .failed(let reason)?: return .text(Text(reason))
+            case .joining?, nil: return joinIsSlow ? .text(Text("Joining…")) : nil
             }
         }
-        if model.live.peer(peer).isTyping { return Text("typing…") }
+        if model.live.peer(peer).isTyping { return .text(Text("typing…")) }
         guard let presence else { return nil }
         // Their server's word on when they left, which only shows while
         // the user shares their own.
-        if presence == .offline, let seen = contact?.lastSeenAt {
-            return Text("Last seen \(seen, format: .relative(presentation: .numeric))")
-        }
+        if presence == .offline, let seen = contact?.lastSeenAt { return .lastSeen(seen) }
         // One line, so a long status is cut off rather than pushing the
         // name around; the full text is in the chat's settings.
-        if let status = model.live.peer(peer).status { return Text("\(presence.title) · \(status)") }
-        return Text(presence.title)
+        if let status = model.live.peer(peer).status { return .text(Text("\(presence.title) · \(status)")) }
+        return .text(Text(presence.title))
     }
 
     var body: some View {
@@ -660,7 +658,14 @@ struct ChatIdentity {
     let imageURL: URL?
     let presence: ContactPresence?
     let isGroup: Bool
-    let subtitle: Text?
+    let subtitle: Subtitle?
+
+    enum Subtitle {
+        case text(Text)
+        /// Drawn against the clock, so it keeps counting while the chat
+        /// stays open rather than holding the time it was first drawn at.
+        case lastSeen(Date)
+    }
 
     func avatar(size: CGFloat) -> some View {
         AvatarView(name: title, seed: seed, imageURL: imageURL, presence: presence, isGroup: isGroup)
@@ -670,11 +675,19 @@ struct ChatIdentity {
     @ViewBuilder
     func subtitleLine(_ font: Font) -> some View {
         if let subtitle {
-            subtitle
-                .font(font)
-                .lineLimit(1)
-                .foregroundStyle(.secondary)
-                .transition(.opacity)
+            Group {
+                switch subtitle {
+                case .text(let text): text
+                case .lastSeen(let seen):
+                    TimelineView(.everyMinute) { context in
+                        Text(LastSeenRules.phrase(seen: seen, now: context.date))
+                    }
+                }
+            }
+            .font(font)
+            .lineLimit(1)
+            .foregroundStyle(.secondary)
+            .transition(.opacity)
         }
     }
 }
