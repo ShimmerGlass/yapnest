@@ -95,12 +95,14 @@ struct MessageRowView: View, Equatable {
         let reactions = row.item.reactions
         let showsChip = row.item.showsReactionChip
         return RowBubble(row: row, model: model)
+            .messageDialog(model, for: row.id, .retraction, .moderation)
             .padding(.bottom, showsChip ? chipClearance : 0)
             .overlay(alignment: row.isOutgoing ? .bottomLeading : .bottomTrailing) {
                 if showsChip {
                     // Tapping the chip opens the list of who reacted; the Mac
                     // gets the same list on hover.
                     ReactionsChip(reactions: reactions, failed: row.item.reactionFailure != nil, pending: row.item.showsReactionsPending, who: Platform.isMac ? reactionTooltip : nil) { model.showReactions(for: row.id) }
+                        .messageDialog(model, for: row.id, .reactions)
                         .padding(.horizontal, 8)
                 }
             }

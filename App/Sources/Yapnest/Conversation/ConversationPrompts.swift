@@ -2,8 +2,8 @@ import SwiftUI
 import YapnestKit
 
 extension View {
-    /// The alerts and sheets the conversation raises: failures, the choice
-    /// about link previews, deleting a message, who reacted.
+    /// The alerts the conversation raises: failures, the choice about link
+    /// previews. The dialogs about one message hang from it, `messageDialog`.
     func conversationPrompts(_ model: ConversationModel) -> some View {
         modifier(ConversationPrompts(model: model))
     }
@@ -34,34 +34,12 @@ private struct ConversationPrompts: ViewModifier {
         }
     }
 
-    private var dialog: ConversationModel.Prompt? {
-        switch model.prompt {
-        case .confirmRetraction, .confirmModeration, .reactions: model.prompt
-        default: nil
-        }
-    }
-
     func body(content: Content) -> some View {
         content
             .alert(alert?.title ?? "", isPresented: Binding(get: { alert != nil }, set: { if !$0 { model.prompt = nil } })) {
                 alertButtons
             } message: {
                 Text(alert?.message ?? "")
-            }
-            .confirmationDialog(
-                "",
-                // Not once the choice has raised an alert of its own: the dialog goes
-                // after that, and mustn't take the alert with it.
-                isPresented: Binding(get: { dialog != nil }, set: { if !$0, dialog != nil { model.prompt = nil } }),
-                titleVisibility: .hidden,
-            ) {
-                dialogButtons
-            } message: {
-                if case .confirmRetraction = dialog {
-                    Text("This message will be deleted for everyone in the chat. Apps that don't support deleting may still show it.")
-                } else if case .confirmModeration = dialog {
-                    Text("This message will be removed for everyone in the group, and will say a moderator removed it.")
-                }
             }
     }
 
@@ -93,25 +71,71 @@ private struct ConversationPrompts: ViewModifier {
             Button("OK", role: .cancel) {}
         }
     }
+}
 
-    @ViewBuilder
-    private var dialogButtons: some View {
-        switch dialog {
-        case .confirmRetraction(let id):
-            Button("Delete for Everyone", role: .destructive) { model.retract(id) }
-            Button("Cancel", role: .cancel) {}
-        case .confirmModeration(let id):
-            Button("Remove for Everyone", role: .destructive) { model.removeForEveryone(id) }
-            Button("Cancel", role: .cancel) {}
-        case .reactions(let id):
-            ForEach(model.reactionChoices(for: id), id: \.emoji) { choice in
-                Button(choice.includesMe ? "\(choice.emoji)  \(choice.names) — tap to remove" : "\(choice.emoji)  \(choice.names)", role: choice.includesMe ? .destructive : nil) {
-                    model.react(choice.emoji, to: id)
+extension View {
+    /// The dialogs about message `id` that this view raises: who reacted
+    /// from its chip, confirming a deletion from its bubble. On the iPad and
+    /// the Mac a dialog is a popover pointing at the view it hangs from, and
+    /// from the whole screen it pointed at the top corner of the chat.
+    func messageDialog(_ model: ConversationModel, for id: Int64, _ kinds: MessageDialog.Kind...) -> some View {
+        modifier(MessageDialog(model: model, id: id, kinds: kinds))
+    }
+}
+
+/// Its own view so only the rows' dialogs observe the model's prompt, not
+/// the rows themselves.
+struct MessageDialog: ViewModifier {
+    enum Kind { case reactions, retraction, moderation }
+
+    let model: ConversationModel
+    let id: Int64
+    let kinds: [Kind]
+
+    private var shown: Kind? {
+        switch model.prompt {
+        case .reactions(id): kinds.contains(.reactions) ? .reactions : nil
+        case .confirmRetraction(id): kinds.contains(.retraction) ? .retraction : nil
+        case .confirmModeration(id): kinds.contains(.moderation) ? .moderation : nil
+        default: nil
+        }
+    }
+
+    func body(content: Content) -> some View {
+        let shown = shown
+        content.confirmationDialog(
+            "",
+            // Not once the choice has raised an alert of its own: the dialog goes
+            // after that, and mustn't take the alert with it.
+            isPresented: Binding(get: { shown != nil }, set: { if !$0, self.shown != nil { model.prompt = nil } }),
+            titleVisibility: .hidden,
+        ) {
+            switch shown {
+            case .reactions:
+                ForEach(model.reactionChoices(for: id), id: \.emoji) { choice in
+                    Button(choice.includesMe ? "\(choice.emoji)  \(choice.names) — tap to remove" : "\(choice.emoji)  \(choice.names)", role: choice.includesMe ? .destructive : nil) {
+                        model.react(choice.emoji, to: id)
+                    }
                 }
+                Button("Close", role: .cancel) {}
+            case .retraction:
+                Button("Delete for Everyone", role: .destructive) { model.retract(id) }
+                Button("Cancel", role: .cancel) {}
+            case .moderation:
+                Button("Remove for Everyone", role: .destructive) { model.removeForEveryone(id) }
+                Button("Cancel", role: .cancel) {}
+            case nil:
+                EmptyView()
             }
-            Button("Close", role: .cancel) {}
-        default:
-            EmptyView()
+        } message: {
+            switch shown {
+            case .retraction:
+                Text("This message will be deleted for everyone in the chat. Apps that don't support deleting may still show it.")
+            case .moderation:
+                Text("This message will be removed for everyone in the group, and will say a moderator removed it.")
+            default:
+                EmptyView()
+            }
         }
     }
 }
