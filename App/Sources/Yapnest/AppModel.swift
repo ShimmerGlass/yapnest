@@ -267,8 +267,10 @@ final class AppModel {
     @ObservationIgnored private var endSuspensionTask: (@MainActor () -> Void)?
     /// The suspension's wait for the connection to close, after which the ticket is saved and the locks go.
     @ObservationIgnored private var closing: Task<Void, Never>?
-    /// Background pushes whose catch-up is running, each with a database of its own open.
-    @ObservationIgnored private var backgroundPushes = 0
+    /// Background pushes whose catch-up is running, and Shortcuts' actions,
+    /// each with a database of its own open: suspending the databases under
+    /// one would fail its writes. The last to finish suspends them.
+    @ObservationIgnored private var backgroundRuns = 0
     /// Restorations of the saved session under way. Opening the database can migrate it, and the system-wide
     /// suspension a push ends with would interrupt that write and fail the restoration.
     @ObservationIgnored private var restorations = 0
@@ -302,6 +304,17 @@ final class AppModel {
     var session: XMPPSession? {
         if case .signedIn(let session) = phase { session } else { nil }
     }
+
+    /// The model Shortcuts reaches, set by the app delegate at launch. An
+    /// intent can run in a launch that never started the model, so it is not
+    /// the sheets' `Presenter.model`, which is set in `start()`.
+    private(set) static weak var forIntents: AppModel?
+
+    func registerForIntents() { Self.forIntents = self }
+
+    /// The session, when this process holds its lock. Without the lock an
+    /// extension may run it, and the database is let go of too.
+    var lockedSession: XMPPSession? { sessionLock.isLocked ? session : nil }
 
     /// Whether the process is only hosting unit tests. The app is the test
     /// host, so launching it would otherwise sign in whatever account the
@@ -390,7 +403,7 @@ final class AppModel {
             // push is running; the model's own suspension does it otherwise.
             if restorations == 0, suspendsAfterRestoration {
                 suspendsAfterRestoration = false
-                if !isActive, backgroundPushes == 0 { environment.suspendDatabases() }
+                if !isActive, backgroundRuns == 0 { environment.suspendDatabases() }
             }
             endBackgroundTask()
         }
@@ -677,6 +690,8 @@ final class AppModel {
                 UNUserNotificationCenter.current().removeAllDeliveredNotifications()
                 try? await UNUserNotificationCenter.current().setBadgeCount(0)
             }
+            // The account's chats are gone, so Siri stops offering them.
+            YapnestShortcuts.updateAppShortcutParameters()
             // Last, so nothing the steps above log lands in the next account's log.
             await environment.forgetDiagnostics()
         }
@@ -898,7 +913,7 @@ final class AppModel {
             releaseProcessLocks()
             // A background push's catch-up has its own database open and watches for this: cutting it off
             // mid-fetch would fail its writes. It suspends when it is done.
-            if backgroundPushes == 0 { environment.suspendDatabases() }
+            if backgroundRuns == 0 { environment.suspendDatabases() }
         }
         endBackgroundTask()
     }
@@ -972,7 +987,7 @@ final class AppModel {
         let holdsLocks = appLock.isLocked || sessionLock.isLocked
         DiagLog.info(.push, "Background push", .bool("active", isActive), .bool("holdsLocks", holdsLocks))
         guard !isActive, !holdsLocks, signingOut == nil else { return .noData }
-        backgroundPushes += 1
+        backgroundRuns += 1
         let work = Task { await environment.catchUpForPush() }
         let push = BackgroundPushTask()
         // On expiry the catch-up is cancelled, which it answers by letting go of the lock and its database,
@@ -990,15 +1005,32 @@ final class AppModel {
         }
         let result = await work.value
         push.finished = true
-        backgroundPushes -= 1
+        backgroundRuns -= 1
         // The catch-up's own database is a database of this process: left
         // open past suspension it would get the app killed. The model's own suspension
         // (`finishSuspension`) leaves this to the last push running.
-        if !isActive, backgroundPushes == 0 {
+        if !isActive, backgroundRuns == 0 {
             if restorations > 0 { suspendsAfterRestoration = true } else { environment.suspendDatabases() }
         }
         push.end()
         return result
+    }
+
+    /// Runs a Shortcut's action, which opens the account's database itself,
+    /// in this process. The app may be in the background, or about to be:
+    /// its suspension waits for the action, which suspends the databases
+    /// when done unless the app is back or runs the session meanwhile.
+    func runForShortcut<T: Sendable>(_ name: String, _ work: @Sendable () async throws -> T) async throws -> T {
+        backgroundRuns += 1
+        let end = beginBackgroundTask(name) {}
+        defer {
+            backgroundRuns -= 1
+            if !isActive, backgroundRuns == 0, !appLock.isLocked, !sessionLock.isLocked {
+                if restorations > 0 { suspendsAfterRestoration = true } else { environment.suspendDatabases() }
+            }
+            end()
+        }
+        return try await work()
     }
 
     private func beginBackgroundTask(
@@ -1019,6 +1051,8 @@ final class AppModel {
         // the old one observing.
         if environment.managesBadge { observeUnread(session, managesBadge: true) }
         observeShares()
+        // Open Chat's phrase names a chat, which Siri learns from the account.
+        YapnestShortcuts.updateAppShortcutParameters()
         #if targetEnvironment(macCatalyst)
         idleWatch = IdleWatch(session: session)
         #endif
@@ -1049,7 +1083,7 @@ final class AppModel {
     private func sendShared() {
         // Without the lock, the database is let go of too, and the next
         // connection sends what the extension wrote.
-        guard let session, sessionLock.isLocked else { return }
+        guard let session = lockedSession else { return }
         let badgeSync = badgeSync
         Task {
             await offMain {

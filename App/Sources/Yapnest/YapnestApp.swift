@@ -140,6 +140,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         voipRegistry = registry
         #endif
         MainActor.assumeIsolated {
+            model.registerForIntents()
             model.followLifecycle()
             // The Mac shows windows live in Mission Control, and a cover there
             // would hide the chat whenever another app is in front.

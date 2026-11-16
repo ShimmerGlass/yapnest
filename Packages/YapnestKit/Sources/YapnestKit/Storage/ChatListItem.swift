@@ -94,3 +94,14 @@ extension AppDatabase {
         Table(Message.databaseTableName), Table(Attachment.databaseTableName),
     ]
 }
+
+extension ChatListItem {
+    /// The chats whose title or address contains `query`, ignoring case; all
+    /// of them for a blank query. The share sheet and Shortcuts' chat picker
+    /// search the same way.
+    public static func matching(_ query: String, in items: [ChatListItem]) -> [ChatListItem] {
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return items }
+        return items.filter { $0.title.localizedCaseInsensitiveContains(query) || $0.conversation.peer.description.localizedCaseInsensitiveContains(query) }
+    }
+}

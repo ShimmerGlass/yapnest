@@ -677,19 +677,34 @@ extension XMPPSession {
     /// another device syncs.
     public func observeOwnStatus() -> ValueObservation<ValueReducers.RemoveDuplicates<ValueReducers.Fetch<OwnStatus>>> {
         ValueObservation.trackingConstantRegion { db in
-            OwnStatus(
-                availability: try AppDatabase.setting(db, .availability).flatMap(Availability.init(rawValue:)) ?? .available,
-                message: Self.normalizedStatus(try AppDatabase.setting(db, .statusMessage)) ?? "",
-            )
+            try XMPPSession.ownStatus(db)
         }
         .removeDuplicates()
+    }
+
+    /// What's stored, for a caller with no session, such as a Shortcut run
+    /// while the app isn't open.
+    public static func ownStatus(_ db: Database) throws -> OwnStatus {
+        OwnStatus(
+            availability: try AppDatabase.setting(db, .availability).flatMap(Availability.init(rawValue:)) ?? .available,
+            message: normalizedStatus(try AppDatabase.setting(db, .statusMessage)) ?? "",
+        )
+    }
+
+    /// Saves what we show contacts without a session; the next connection
+    /// sends it, and the change is recorded to sync. A nil `message`
+    /// keeps the stored one.
+    public static func storeStatus(availability: Availability, message: String?, in database: AppDatabase) throws {
+        try database.writer.write { db in
+            try AppDatabase.setSettingRecordingSync(db, .availability, availability == .available ? nil : availability.rawValue)
+            if let message { try AppDatabase.setSettingRecordingSync(db, .statusMessage, normalizedStatus(message)) }
+        }
     }
 
     /// Saves what we show contacts and sends it, to be sent on every connection
     /// from now on. Offline, it goes out when we connect.
     public func setStatus(availability: Availability, message: String) throws {
-        try storeAvailability(availability)
-        try storeStatusMessage(message)
+        try Self.storeStatus(availability: availability, message: message, in: database)
         sendPresence()
     }
 
@@ -697,21 +712,13 @@ extension XMPPSession {
     /// message may be older than ours: only what changed is recorded as a
     /// change to publish.
     public func setAvailability(_ availability: Availability) throws {
-        try storeAvailability(availability)
+        try Self.storeStatus(availability: availability, message: nil, in: database)
         sendPresence()
     }
 
     public func setStatusMessage(_ message: String) throws {
-        try storeStatusMessage(message)
-        sendPresence()
-    }
-
-    private func storeAvailability(_ availability: Availability) throws {
-        try database.setSetting(.availability, availability == .available ? nil : availability.rawValue)
-    }
-
-    private func storeStatusMessage(_ message: String) throws {
         try database.setSetting(.statusMessage, Self.normalizedStatus(message))
+        sendPresence()
     }
 
     /// Shows us away while the user isn't there, and as chosen again once
@@ -743,11 +750,28 @@ extension XMPPSession {
         // The extensions send no presence.
         guard policy.announcesPresence else { return }
         let connected = isConnected
-        let away = lock.withLock {
+        let (show, status) = currentPresence()
+        lock.withLock {
             if connected { $0.owedOnResume.remove(.presence) } else { $0.owedOnResume.insert(.presence) }
-            return $0.isAway
+            $0.presenceSent = SentPresence(show: show.rawValue, status: status)
         }
-        let show = Self.show(for: availability, away: away && sharesLastSeen)
-        client.module(.presence).setPresence(show: show, status: Self.normalizedStatus(try? database.setting(.statusMessage)), priority: nil)
+        client.module(.presence).setPresence(show: show, status: status, priority: nil)
+    }
+
+    /// What our presence says now, from the stored status and whether we're away.
+    private func currentPresence() -> (show: Presence.Show, status: String?) {
+        let away = lock.withLock { $0.isAway }
+        return (Self.show(for: availability, away: away && sharesLastSeen), Self.normalizedStatus(try? database.setting(.statusMessage)))
+    }
+
+    /// Sends our presence again if the stored status changed behind the
+    /// session's back: a Shortcut run while the app was suspended writes the
+    /// database alone. A resumed stream keeps what the server last had, and
+    /// a new one starts with what Martin last cached, so neither would say it.
+    func sendPresenceIfStale() {
+        guard policy.announcesPresence else { return }
+        let (show, status) = currentPresence()
+        let stale = SentPresence(show: show.rawValue, status: status) != lock.withLock { $0.presenceSent }
+        if stale { sendPresence() }
     }
 }

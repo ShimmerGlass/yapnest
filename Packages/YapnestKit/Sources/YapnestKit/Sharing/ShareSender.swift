@@ -88,6 +88,15 @@ public struct ShareSender: Sendable {
         account.files.avatars.url(for: item.contact)
     }
 
+    // MARK: Status
+
+    /// Saves what we show contacts while the app has no session, for a
+    /// Shortcut. The app sends it when it next connects. A nil `message`
+    /// keeps the stored one.
+    public func storeStatus(availability: XMPPSession.Availability, message: String?) throws {
+        try XMPPSession.storeStatus(availability: availability, message: message, in: openDatabase())
+    }
+
     private func openDatabase() throws -> AppDatabase {
         try account.files.openDatabase()
     }

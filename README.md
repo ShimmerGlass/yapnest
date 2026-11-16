@@ -33,6 +33,9 @@ company or a phone number.
 - **Make it yours.** A notification sound for each contact, and a share
   sheet that sends photos, videos, files, text and links to a chat without
   opening the app.
+- **Siri and Shortcuts.** Send a message or a file to a chat, open a chat,
+  or set your status from Siri, Spotlight or the Shortcuts app, and use
+  them in your own shortcuts and automations.
 - **Audio and video calls.** Call a contact and answer on any of your
   devices, with the sound and picture encrypted (DTLS-SRTP) and your
   server's relays used when there's no direct path. An iPhone or iPad only

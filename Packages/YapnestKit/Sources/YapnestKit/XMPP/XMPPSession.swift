@@ -448,6 +448,8 @@ public final class XMPPSession: @unchecked Sendable {
         /// What a resumed stream does again, as nothing else would before the
         /// next new session; a new session does all of it itself.
         var owedOnResume: OwedOnResume = []
+        /// What we last gave Martin to send as our presence.
+        var presenceSent: SentPresence?
         /// The archive version our server speaks, from account discovery.
         var archiveVersion: MessageArchiveManagementModule.Version?
         /// The run sending queued blocks and unblocks.
@@ -2209,6 +2211,7 @@ public final class XMPPSession: @unchecked Sendable {
                     accountDiscovered(client.module(.disco).accountDiscoResult)
                 }
                 runOnceConnected(attempt: attempt) { [self] in fetchRoster(attempt: attempt) }
+                runOnceConnected(attempt: attempt) { [self] in sendPresenceIfStale() }
             }
         }
     }
@@ -2287,7 +2290,7 @@ public final class XMPPSession: @unchecked Sendable {
     func resumeWork() {
         reportClientState()
         let owed = lock.withLock { $0.owedOnResume }
-        if owed.contains(.presence) { sendPresence() }
+        if owed.contains(.presence) { sendPresence() } else { sendPresenceIfStale() }
         sendWithdrawals()
         // Rooms we were in may have dropped us while we were away.
         selfPingRooms()
@@ -4049,6 +4052,14 @@ public struct PeerUpdate: Sendable {
 
 /// Work a new session does as part of connecting, which a resumed stream
 /// has to be told it still owes.
+/// Our presence as given to Martin, to tell whether the stored status has
+/// moved on since.
+struct SentPresence: Equatable, Sendable {
+    /// `Presence.Show`'s raw value, as Martin's type isn't `Sendable`.
+    var show: String
+    var status: String?
+}
+
 struct OwedOnResume: OptionSet, Sendable {
     let rawValue: Int
     /// Our presence changed while disconnected. Martin sends it on a new

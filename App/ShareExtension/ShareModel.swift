@@ -69,9 +69,7 @@ final class ShareModel {
     }
 
     var visibleRecipients: [ChatListItem] {
-        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return recipients }
-        return recipients.filter { $0.title.localizedCaseInsensitiveContains(query) || $0.conversation.peer.description.localizedCaseInsensitiveContains(query) }
+        ChatListItem.matching(query, in: recipients)
     }
 
     private var content: ShareContent {

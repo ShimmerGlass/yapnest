@@ -198,6 +198,22 @@ struct ShareTests {
         #expect(Set(try sender.recipients().map(\.conversation.peer)) == [alice, bob])
     }
 
+    @Test func searchMatchesTitleOrAddressIgnoringCase() throws {
+        let db = try AppDatabase.inMemory()
+        var contact = Contact(jid: alice)
+        contact.name = "Alice Liddell"
+        try db.writer.write { try contact.save($0) }
+        let bob = JID("bob@example.org")!
+        for peer in [alice, bob] { try db.insert(Message(conversationId: db.conversation(with: peer).id!, direction: .incoming, sender: peer, body: "hi", remoteId: peer.description)) }
+        let all = try db.reader.read { try ChatListItem.fetch($0, archived: false) }
+        #expect(all.count == 2)
+        #expect(ChatListItem.matching("LIDDELL", in: all).map(\.conversation.peer) == [alice])
+        #expect(ChatListItem.matching("bob@EXAMPLE", in: all).map(\.conversation.peer) == [bob])
+        #expect(ChatListItem.matching("  ", in: all) == all)
+        #expect(ChatListItem.matching("", in: all) == all)
+        #expect(ChatListItem.matching("zzz", in: all).isEmpty)
+    }
+
     // MARK: Suggestions
 
     @Test func suggestionsNameTheChatByItsAddress() throws {

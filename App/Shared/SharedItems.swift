@@ -135,7 +135,7 @@ struct SharedItemLoader: Sendable {
         return Self.copy(url, into: folder, isPhoto: Self.isPhoto(type))
     }
 
-    private static func isPhoto(_ type: UTType?) -> Bool {
+    static func isPhoto(_ type: UTType?) -> Bool {
         guard let type else { return false }
         return type.conforms(to: .image) && !type.conforms(to: .gif)
     }
