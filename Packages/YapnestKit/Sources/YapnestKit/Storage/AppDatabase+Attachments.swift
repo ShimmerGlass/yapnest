@@ -102,6 +102,48 @@ extension AppDatabase {
         }
     }
 
+    /// What a download of the message's file may do with the local network:
+    /// reach it where the chat allows it, be told when it is refused so the
+    /// file can ask, or, in a group, where any member or the room could use
+    /// it, be refused as ever.
+    func localNetworkAccess(messageId: Int64) throws -> LocalNetworkAccess {
+        try reader.read { db in
+            let row = try Row.fetchOne(db, sql: """
+                SELECT conversation.allowsLocalNetwork AS allowed, conversation.kind AS kind
+                FROM message JOIN conversation ON conversation.id = message.conversationId WHERE message.id = ?
+                """, arguments: [messageId])
+            guard let row, row["kind"] as String == Conversation.Kind.chat.rawValue else { return .refused }
+            return row["allowed"] as Bool ? .allowed : .reported
+        }
+    }
+
+    /// Records a download refused for pointing to the local network. The chat
+    /// may have been allowed since the download read it, and a rearm that
+    /// already ran must not be undone, so the file then goes back to waiting.
+    func setLocalNetworkRefused(messageId: Int64) throws {
+        try writer.write { db in
+            let allowed = try Bool.fetchOne(db, sql: """
+                SELECT conversation.allowsLocalNetwork FROM message JOIN conversation ON conversation.id = message.conversationId
+                WHERE message.id = ?
+                """, arguments: [messageId]) ?? false
+            let state = allowed ? Attachment.State.remote : .localNetwork
+            try db.execute(
+                sql: "UPDATE attachment SET state = ?, autoDownloadAttempts = CASE WHEN ? THEN 0 ELSE autoDownloadAttempts END WHERE messageId = ?",
+                arguments: [state.rawValue, allowed, messageId],
+            )
+        }
+    }
+
+    /// Puts the chat's files that were refused for being on the local network
+    /// back to waiting, as if never tried, so Download shows and the sweep
+    /// may fetch the pictures. Runs in the transaction that allows the chat.
+    static func rearmLocalNetworkAttachments(_ db: Database, conversationId: Int64) throws {
+        try db.execute(sql: """
+            UPDATE attachment SET state = ?, autoDownloadAttempts = 0
+            WHERE state = ? AND messageId IN (SELECT id FROM message WHERE conversationId = ?)
+            """, arguments: [Attachment.State.remote.rawValue, Attachment.State.localNetwork.rawValue, conversationId])
+    }
+
     /// Records a failed download. An automatic one counts towards the limit
     /// after which sweeps leave the file alone, or uses it up at once if it
     /// `isFinal`. A tap that fails changes neither: only a tap can retry it.

@@ -23,6 +23,7 @@ struct ChatSettingsView: View {
     /// person), so the form stays hidden until then.
     @State private var isLoaded = false
     @State private var linkPreviews: Bool?
+    @State private var allowsLocalNetwork = false
     @State private var notificationSound: String?
     @State private var notificationInterval: Int?
     @State private var previewsOffInSettings = false
@@ -72,6 +73,7 @@ struct ChatSettingsView: View {
     private struct Initial: Sendable {
         var isEncrypted: Bool
         var linkPreviews: Bool?
+        var allowsLocalNetwork: Bool
         var notificationSound: String?
         var notificationInterval: Int?
         var previewsOff: Bool
@@ -86,6 +88,7 @@ struct ChatSettingsView: View {
             return Initial(
                 isEncrypted: (try? database.isEncrypted(with: peer)) ?? true,
                 linkPreviews: (try? database.linkPreviews(peer: peer)) ?? nil,
+                allowsLocalNetwork: (try? database.allowsLocalNetwork(peer: peer)) ?? false,
                 notificationSound: (try? database.notificationSound(peer: peer)) ?? nil,
                 notificationInterval: (try? database.notificationInterval(peer: peer)) ?? nil,
                 previewsOff: database.linkPreviewSetting == .never,
@@ -95,6 +98,7 @@ struct ChatSettingsView: View {
         }
         isEncrypted = initial.isEncrypted
         linkPreviews = initial.linkPreviews
+        allowsLocalNetwork = initial.allowsLocalNetwork
         notificationSound = initial.notificationSound
         notificationInterval = initial.notificationInterval
         previewsOffInSettings = initial.previewsOff
@@ -287,13 +291,23 @@ struct ChatSettingsView: View {
                             Label("Link previews", systemImage: "link")
                         }
                     }
+                    if offersLocalNetwork {
+                        Toggle(isOn: Binding(get: { allowsLocalNetwork }, set: setAllowsLocalNetwork)) {
+                            Label("Files from Local Network", systemImage: "network")
+                        }
+                    }
                 } header: {
                     Text("Links")
                 } footer: {
-                    if previewsOffInSettings {
-                        Text("Link previews are turned off in Settings.")
-                    } else {
-                        Text("Previews are loaded by your phone, so a linked site can see your IP address and that you received its link. Links you send are previewed unless this is Never.")
+                    VStack(alignment: .leading, spacing: 8) {
+                        if previewsOffInSettings {
+                            Text("Link previews are turned off in Settings.")
+                        } else {
+                            Text("Previews are loaded by your phone, so a linked site can see your IP address and that you received its link. Links you send are previewed unless this is Never.")
+                        }
+                        if offersLocalNetwork {
+                            Text("A file link that points to your local network makes your device connect to other devices on it, such as a router or a printer, and whoever sent it learns whether something answered. Allow it only for people you trust.")
+                        }
                     }
                 }
 
@@ -747,6 +761,17 @@ struct ChatSettingsView: View {
     private func setNotificationInterval(_ minutes: Int?) {
         setOptimistically($notificationInterval, key: "interval", to: minutes) { [database = session.database, peer] in try database.setNotificationInterval(minutes, peer: peer) }
     }
+
+    private func setAllowsLocalNetwork(_ allowed: Bool) {
+        setOptimistically($allowsLocalNetwork, key: "allowsLocalNetwork", to: allowed) { [session, peer] in
+            try session.database.setAllowsLocalNetwork(allowed, peer: peer)
+            // The pictures that were waiting for this load without the chat being reopened.
+            if allowed { session.downloadMissedImages(in: peer) }
+        }
+    }
+
+    /// Only a chat with one other person: in a group, any member could use it.
+    private var offersLocalNetwork: Bool { group == nil && peer != session.account }
 
     private func setLinkPreviews(_ allowed: Bool?) {
         setOptimistically($linkPreviews, key: "linkPreviews", to: allowed) { [database = session.database, peer] in try database.setLinkPreviews(allowed, peer: peer) }

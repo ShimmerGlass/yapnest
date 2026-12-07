@@ -260,6 +260,16 @@ struct SettingsSyncTests {
         #expect(try stored("chat:alice@example.org")["linkPreviews"]?.value == nil)
     }
 
+    @Test func theLocalNetworkChoiceStaysOnTheDevice() throws {
+        try db.setAllowsLocalNetwork(true, peer: alice)
+        #expect(try db.allowsLocalNetwork(peer: alice))
+        #expect(try stored("chat:alice@example.org")["allowsLocalNetwork"] == nil)
+        // The account's server can write the node, but not this.
+        try db.setAllowsLocalNetwork(false, peer: alice)
+        _ = try apply("chat:alice@example.org", [entry("allowsLocalNetwork", "1", 100)])
+        #expect(try !db.allowsLocalNetwork(peer: alice))
+    }
+
     @Test func settingADefaultIsATombstoneNotAValue() throws {
         try db.setLinkPreviewSetting(.never)
         try db.setFlag(.sendsReadMarkers, false)

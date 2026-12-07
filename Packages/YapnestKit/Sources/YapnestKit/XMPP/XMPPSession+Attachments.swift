@@ -303,6 +303,15 @@ extension XMPPSession {
         download(attachment, limit: Self.autoDownloadSize, automatic: true)
     }
 
+    /// Whether a download ended for pointing to the local network, which the
+    /// file then waits on the chat for. A name that only resolved to a local
+    /// address may be a captive portal's: an automatic download counts it as a
+    /// failure to retry, and only a tap settles it. `redirect` is what stopped a redirect.
+    static func isLocalNetworkRefusal(_ error: Error, redirect: FetchError?, automatic: Bool) -> Bool {
+        guard case .local(let resolved)? = redirect ?? error as? FetchError else { return false }
+        return !(resolved && automatic)
+    }
+
     /// Whether a failed download is worth repeating by itself. An answer
     /// that says no (4xx other than a timeout or throttling), a file that
     /// doesn't decrypt, an address the policy refuses or a link that isn't
@@ -337,6 +346,9 @@ extension XMPPSession {
         Task.detached { [self] in
             defer { endTransfer(messageId) }
             let started = Date()
+            let access = (try? database.localNetworkAccess(messageId: messageId)) ?? .reported
+            let policy = DownloadPolicy(allowsInsecure: allowsInsecureTransfers, localNetwork: access)
+            let progress = ProgressDelegate(limit: limit, policy: policy) { [weak self] progress in self?.setProgress(progress, for: messageId) }
             do {
                 var source = url
                 var fragment: String?
@@ -345,10 +357,8 @@ extension XMPPSession {
                     fragment = key
                 }
                 guard ["https", "http"].contains(source.scheme?.lowercased() ?? "") else { throw URLError(.unsupportedURL) }
-                let policy = DownloadPolicy(allowsInsecure: allowsInsecureTransfers)
                 try await policy.check(source)
 
-                let progress = ProgressDelegate(limit: limit, policy: policy) { [weak self] progress in self?.setProgress(progress, for: messageId) }
                 var request = URLRequest(url: source)
                 // A picture nobody asked for isn't worth the user's data in Low Data Mode.
                 if automatic { request.allowsConstrainedNetworkAccess = false }
@@ -379,6 +389,13 @@ extension XMPPSession {
                     return
                 }
                 if automatic, Self.isHeldBackByLowDataMode(error) { return }
+                // A refused redirect ends the request with the redirect's own answer, so its reason is kept by the delegate.
+                // A name that only resolved to a local address may be a captive portal's: left to the retries of a failure, until a tap.
+                if Self.isLocalNetworkRefusal(error, redirect: progress.localRefusal, automatic: automatic) {
+                    DiagLog.notice(.receive, "Download refused, local network", .id("file", transferId), .duration("took", since: started))
+                    try? database.setLocalNetworkRefused(messageId: messageId)
+                    return
+                }
                 DiagLog.error(.receive, "Download failed", .id("file", transferId), .error(error), .duration("took", since: started))
                 try? database.setDownloadFailed(messageId: messageId, automatic: automatic, isFinal: Self.isFinalDownloadFailure(error))
             }
@@ -440,11 +457,16 @@ final class ProgressDelegate: NSObject, URLSessionTaskDelegate, URLSessionDownlo
     private let policy: DownloadPolicy
     private let report: @Sendable (Double) -> Void
     private let exceeded = OSAllocatedUnfairLock<Int64?>(initialState: nil)
+    private let localRefused = OSAllocatedUnfairLock<FetchError?>(initialState: nil)
     private let throttle = OSAllocatedUnfairLock(initialState: ProgressThrottle())
 
     /// Set once a download was cancelled for being over the limit: its size
     /// if the server said, else 0.
     var exceededSize: Int64? { exceeded.withLock { $0 } }
+
+    /// Set once a redirect was stopped for leading to the local network, which
+    /// a chat could allow. The request then ends with the redirect's own answer.
+    var localRefusal: FetchError? { localRefused.withLock { $0 } }
 
     init(limit: Int64? = nil, policy: DownloadPolicy, report: @escaping @Sendable (Double) -> Void) {
         self.limit = limit
@@ -474,8 +496,14 @@ final class ProgressDelegate: NSObject, URLSessionTaskDelegate, URLSessionDownlo
     /// A redirect is a new request to wherever the server says, so it gets the
     /// same checks as the first.
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest) async -> URLRequest? {
-        guard let url = request.url, (try? await policy.check(url)) != nil else { return nil }
-        return request
+        guard let url = request.url else { return nil }
+        do {
+            try await policy.check(url)
+            return request
+        } catch {
+            if case .local? = error as? FetchError { localRefused.withLock { $0 = error as? FetchError } }
+            return nil
+        }
     }
 
     // The async download API hands over the file itself.

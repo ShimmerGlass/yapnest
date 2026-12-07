@@ -41,6 +41,9 @@ final class ConversationModel {
         case notice(title: String, message: String)
         /// Whether to show link previews in this chat.
         case linkPreviews
+        /// Whether this chat's files may come from the local network, asked
+        /// when the user taps the file of that message that was refused for it.
+        case localNetwork(Int64)
         /// A message that failed to send, with its way to try again.
         case failure(Int64)
         case confirmRetraction(Int64)
@@ -2048,6 +2051,18 @@ final class ConversationModel {
         }
     }
 
+    /// Allows the chat's files from the local network, then fetches the one
+    /// the user tapped.
+    func allowLocalNetwork(thenDownload id: Int64) {
+        write { [database = session.database, peer] in
+            try database.setAllowsLocalNetwork(true, peer: peer)
+        } then: { [weak self] in
+            guard let self else { return }
+            if let attachment = items[id]?.attachment { session.download(attachment) }
+            session.downloadMissedImages(in: peer)
+        }
+    }
+
     // MARK: Scrolling
 
     /// Called by the list as it scrolls or resizes.
@@ -3440,6 +3455,8 @@ final class ConversationModel {
         switch attachment.state {
         case .remote, .downloadFailed, .offered:
             session.download(attachment)
+        case .localNetwork:
+            prompt = .localNetwork(id)
         case .unavailable:
             break
         case .ready, .pendingUpload:

@@ -1031,6 +1031,12 @@ public final class AppDatabase: Sendable {
                 """)
         }
 
+        migrator.registerMigration("v64-allows-local-network") { db in
+            try db.alter(table: "conversation") { t in
+                t.add(column: "allowsLocalNetwork", .boolean).notNull().defaults(to: false)
+            }
+        }
+
         return migrator
     }
 

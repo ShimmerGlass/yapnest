@@ -461,6 +461,25 @@ extension AppDatabase {
         }
     }
 
+    /// Whether the chat's files may come from the local network. Not synced:
+    /// the account's server can write the settings node, and what a device
+    /// reaches on its own network is for that device to decide.
+    public func allowsLocalNetwork(peer: JID) throws -> Bool {
+        try reader.read { db in try Self.existingConversation(db, peer: peer)?.allowsLocalNetwork ?? false }
+    }
+
+    /// Allowing it brings back the chat's files that were refused for being
+    /// on the local network, in the same transaction.
+    /// Only for a chat with one person: in a group, any member could use it.
+    public func setAllowsLocalNetwork(_ allowed: Bool, peer: JID) throws {
+        try writer.write { db in
+            let conversation = try Self.conversation(db, with: peer)
+            guard conversation.kind == .chat, let id = conversation.id else { return }
+            try Conversation.filter(key: id).updateAll(db, Column("allowsLocalNetwork").set(to: allowed))
+            if allowed { try Self.rearmLocalNetworkAttachments(db, conversationId: id) }
+        }
+    }
+
     /// What `NotificationSound` stored for the chat's notifications; nil is the system's sound.
     public func notificationSound(peer: JID) throws -> String? {
         try reader.read { db in try Self.existingConversation(db, peer: peer)?.notificationSound }

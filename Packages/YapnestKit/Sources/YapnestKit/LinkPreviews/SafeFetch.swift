@@ -26,6 +26,12 @@ enum FetchError: Error, Equatable {
     case tooManyRedirects
     case badResponse
     case tooLarge
+    /// The host or address is on the local network, which a download's chat
+    /// may allow. Only downloads that ask for it (`LocalNetworkAccess.reported`)
+    /// get this instead of `refused`. `resolved` is for a name that only
+    /// answered with a local address, which a captive portal or a flaky
+    /// resolver does too, so it is tried again; a local literal or suffix is final.
+    case local(resolved: Bool)
     /// Worth trying again later.
     case timedOut
     case unreachable(String)
@@ -33,6 +39,7 @@ enum FetchError: Error, Equatable {
     var isRetryable: Bool {
         switch self {
         case .timedOut, .unreachable: true
+        case .local(let resolved): resolved
         default: false
         }
     }
@@ -96,20 +103,31 @@ struct FetchTarget: Equatable {
     }
 }
 
+/// What a fetch may do with the local network. Only received files ever
+/// reach it, in a chat that allows it (see `DownloadPolicy`).
+enum LocalNetworkAccess: Sendable {
+    case refused
+    /// Refused as `FetchError.local`, so a received file can say why.
+    case reported
+    case allowed
+}
+
 extension AddressPolicy {
     enum Vetting {
         case allowed([IPAddress])
-        case blocked(IPAddress)
+        case blocked(IPAddress, Verdict)
     }
 
     /// Reads the local networks, right after the name was resolved, and
     /// checks every address. One bad address among the answers is enough to
-    /// distrust the rest.
-    static func vet(_ candidates: [IPAddress], transport: FetchTransport) throws -> Vetting {
+    /// distrust the rest; a reserved one outweighs a local one.
+    static func vet(_ candidates: [IPAddress], transport: FetchTransport, allowsLocalNetwork: Bool = false) throws -> Vetting {
         let prefixes: [AddressPrefix]
         do { prefixes = try transport.localPrefixes() } catch { throw FetchError.refused("interfaces unknown") }
         guard !candidates.isEmpty else { throw FetchError.unreachable("no address") }
-        if let blocked = candidates.first(where: { isBlocked($0, localPrefixes: prefixes) }) { return .blocked(blocked) }
+        let judged = candidates.map { ($0, verdict($0, localPrefixes: prefixes)) }
+        if let reserved = judged.first(where: { $0.1 == .reserved }) { return .blocked(reserved.0, .reserved) }
+        if !allowsLocalNetwork, let local = judged.first(where: { $0.1 == .local }) { return .blocked(local.0, .local) }
         return .allowed(candidates)
     }
 }
@@ -119,28 +137,33 @@ extension AddressPolicy {
 /// the caller's: previews allow only 443, downloads any.
 enum AddressVetting {
     /// Only HTTPS, no credentials, a port `allowsPort` accepts, and a host
-    /// that isn't local by its name.
-    static func hostKind(of components: URLComponents, allowsPort: (Int?) -> Bool) throws -> HostPolicy.Kind {
+    /// that isn't local by its name, unless `localNetwork` allows it.
+    static func hostKind(of components: URLComponents, localNetwork: LocalNetworkAccess = .refused, allowsPort: (Int?) -> Bool) throws -> HostPolicy.Kind {
         guard components.scheme?.lowercased() == "https" else { throw FetchError.refused("not https") }
         guard components.percentEncodedUser == nil, components.percentEncodedPassword == nil else {
             throw FetchError.refused("credentials in URL")
         }
         guard allowsPort(components.port) else { throw FetchError.refused("port") }
-        guard let raw = components.percentEncodedHost, !raw.contains("%"), let kind = HostPolicy.classify(raw) else {
-            throw FetchError.refused("host")
+        guard let raw = components.percentEncodedHost, !raw.contains("%") else { throw FetchError.refused("host") }
+        switch (HostPolicy.check(raw), localNetwork) {
+        case (.allowed(let kind), _), (.local(let kind), .allowed): return kind
+        case (.local, .reported): throw FetchError.local(resolved: false)
+        case (.local, .refused), (.refused, _): throw FetchError.refused("host")
         }
-        return kind
     }
 
     /// Resolves the host and checks every address. The networks are read after
     /// resolving, right before the caller connects.
-    static func addresses(for host: HostPolicy.Kind, transport: FetchTransport, timeout: TimeInterval) async throws -> [IPAddress] {
+    static func addresses(for host: HostPolicy.Kind, transport: FetchTransport, timeout: TimeInterval, localNetwork: LocalNetworkAccess = .refused) async throws -> [IPAddress] {
         let candidates: [IPAddress]
         switch host {
         case .literal(let address): candidates = [address]
         case .name(let name): candidates = try await transport.resolve(name, timeout: timeout)
         }
-        switch try AddressPolicy.vet(candidates, transport: transport) {
+        switch try AddressPolicy.vet(candidates, transport: transport, allowsLocalNetwork: localNetwork == .allowed) {
+        case .blocked(_, .local) where localNetwork == .reported:
+            if case .name = host { throw FetchError.local(resolved: true) }
+            throw FetchError.local(resolved: false)
         case .blocked:
             // A name that resolves to a local address is often a captive
             // portal's or a flaky resolver's answer, which passes; only a

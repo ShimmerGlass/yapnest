@@ -3,7 +3,14 @@ import Foundation
 /// Where a received file may be fetched from without being asked to. A link
 /// in a message makes the device send a request, so the same hosts and
 /// addresses are refused as for link previews, and every redirect hop is
-/// checked again. Development servers (`allowsInsecure`) live on localhost,
+/// checked again. A chat the user has allowed (`localNetwork`) may also
+/// fetch from the local network: a self-hosted server over Tailscale, or a
+/// name that resolves to a LAN address on a real certificate. Loopback and
+/// the other addresses nothing answers on stay refused, as do plain HTTP and
+/// credentials; the system still validates the certificate for the link's
+/// name, which is what keeps a link from reaching an arbitrary device: a
+/// server with a real certificate for its name is one the user's setup
+/// intends to reach. Development servers (`allowsInsecure`) live on localhost,
 /// so nothing is checked for them.
 ///
 /// The name is resolved here and again by URLSession, so a server that
@@ -17,10 +24,13 @@ import Foundation
 /// URLSession's HTTP/2, proxies and streaming to disk.
 struct DownloadPolicy: Sendable {
     var allowsInsecure: Bool
+    var localNetwork: LocalNetworkAccess
     var transport: any FetchTransport
 
-    init(allowsInsecure: Bool, transport: any FetchTransport = SystemTransport()) {
+    /// Uploads and GIFs keep `.refused`, and their plain refusals.
+    init(allowsInsecure: Bool, localNetwork: LocalNetworkAccess = .refused, transport: any FetchTransport = SystemTransport()) {
         self.allowsInsecure = allowsInsecure
+        self.localNetwork = localNetwork
         self.transport = transport
     }
 
@@ -28,7 +38,7 @@ struct DownloadPolicy: Sendable {
     func check(_ url: URL) async throws {
         if allowsInsecure { return }
         guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { throw FetchError.refused("host") }
-        let kind = try AddressVetting.hostKind(of: components) { _ in true }
-        _ = try await AddressVetting.addresses(for: kind, transport: transport, timeout: 15)
+        let kind = try AddressVetting.hostKind(of: components, localNetwork: localNetwork) { _ in true }
+        _ = try await AddressVetting.addresses(for: kind, transport: transport, timeout: 15, localNetwork: localNetwork)
     }
 }

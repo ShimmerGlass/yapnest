@@ -12,6 +12,10 @@ public struct Attachment: Codable, Hashable, Sendable, FetchableRecord, Persista
         /// Someone else's (or another device's), not downloaded.
         case remote
         case downloadFailed
+        /// Not fetched because its link points to the local network and the
+        /// chat doesn't allow that. A tap asks the user; allowing the chat
+        /// puts it back to `remote`.
+        case localNetwork
         /// The file is on this device.
         case ready
         /// A contact's Jingle file offer (XEP-0234) that hasn't arrived: waiting

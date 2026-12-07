@@ -105,7 +105,7 @@ enum AttachmentStatus {
     static func badge(_ attachment: Attachment, progress: Double?, ready: AttachmentBadge.State) -> AttachmentBadge.State {
         if let progress { return .progress(progress) }
         switch attachment.state {
-        case .remote, .offered: return .download
+        case .remote, .offered, .localNetwork: return .download
         case .downloadFailed: return .failed
         case .unavailable: return .unavailable
         case .pendingUpload, .ready: return ready
@@ -126,6 +126,7 @@ enum AttachmentStatus {
                 return String(localized: "Too large to download (max \(limit))")
             }
             return String(localized: "Couldn't download · Tap to retry")
+        case .localNetwork: return String(localized: "On your local network · Tap to allow")
         case .unavailable: return String(localized: "No longer available")
         case .pendingUpload, .ready: return ready
         }

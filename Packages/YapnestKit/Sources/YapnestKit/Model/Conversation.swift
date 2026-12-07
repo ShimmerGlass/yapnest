@@ -18,6 +18,10 @@ public struct Conversation: Codable, Hashable, Sendable, Identifiable, Fetchable
     public var isEncrypted: Bool
     /// Whether to fetch link previews; nil until the user decides.
     public var linkPreviews: Bool?
+    /// Whether files from this chat may be fetched from the local network.
+    /// Only a chat with one person, and never synced: the account's server
+    /// could write it, and reaching the local network is a device's own choice.
+    public var allowsLocalNetwork: Bool
     /// Whether the server's archive has nothing older than what we have, so
     /// scrolling back stops asking.
     public var historyComplete: Bool
@@ -53,6 +57,7 @@ public struct Conversation: Codable, Hashable, Sendable, Identifiable, Fetchable
         draft: String? = nil,
         isEncrypted: Bool = true,
         linkPreviews: Bool? = nil,
+        allowsLocalNetwork: Bool = false,
         historyComplete: Bool = false,
         historyCursor: String? = nil,
         notificationSound: String? = nil,
@@ -70,6 +75,7 @@ public struct Conversation: Codable, Hashable, Sendable, Identifiable, Fetchable
         self.draft = draft
         self.isEncrypted = isEncrypted
         self.linkPreviews = linkPreviews
+        self.allowsLocalNetwork = allowsLocalNetwork
         self.historyComplete = historyComplete
         self.historyCursor = historyCursor
         self.notificationSound = notificationSound

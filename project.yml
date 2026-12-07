@@ -65,6 +65,7 @@ targets:
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         NSCameraUsageDescription: Take photos and videos to send in a conversation, and show yourself in video calls.
         NSMicrophoneUsageDescription: Talk in calls, record voice messages, and record sound with the videos you send.
+        NSLocalNetworkUsageDescription: Yapnest connects to your local network only to load files in chats where you allowed it.
         # For Save Image from the share sheet and the file preview.
         NSPhotoLibraryAddUsageDescription: Save photos and videos from your conversations.
         # The yapnest-website pages. Review opens the privacy policy and terms,

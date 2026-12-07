@@ -75,6 +75,24 @@ struct ConversationRegressionTests {
         #expect(fresh == "gone")
     }
 
+    @Test func tappingAFileRefusedForTheLocalNetworkAsksBeforeAllowingTheChat() async throws {
+        let f = try ConversationFixture()
+        // A link the download refuses before any lookup, so the test sends nothing over the network.
+        let message = try f.add("nas-link")
+        try f.attach("a.png", to: message, state: .localNetwork, mimeType: "image/png")
+        let id = message.id!
+        try await f.database.writer.write { try $0.execute(sql: "UPDATE attachment SET url = 'nas-link' WHERE messageId = ?", arguments: [id]) }
+        await f.start()
+
+        f.model.attachmentTapped(message.id!)
+
+        #expect(f.model.prompt == .localNetwork(message.id!))
+        #expect(try !f.database.allowsLocalNetwork(peer: f.peer))
+
+        f.model.allowLocalNetwork(thenDownload: message.id!)
+        await eventually("the chat never allowed it") { (try? f.database.allowsLocalNetwork(peer: f.peer)) == true }
+    }
+
     // MARK: Rows
 
     @Test func aFailedFileIsReadOutWithItsNameThatItWasNotSentAndWhen() async throws {

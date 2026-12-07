@@ -20,6 +20,9 @@ private struct ConversationPrompts: ViewModifier {
         case .linkPreviews:
             (String(localized: "Show link previews in this chat?"),
              String(localized: "Previews are loaded by your phone, so a linked site can see your IP address and that you received its link. You can change this in Chat Settings."))
+        case .localNetwork:
+            (String(localized: "Load files from your local network in this chat?"),
+             String(localized: "A file link that points to your local network makes your device connect to other devices on the network you're on, such as a router, a printer or another computer, and whoever sent it learns whether something answered. Only allow it for people you trust. You can change this in Chat Settings."))
         case .failure(let id): (model.failureTitle(of: id), model.failureText(of: id))
         case .reactionFailure(let id): (String(localized: "Reaction not delivered"), model.reactionFailureText(of: id))
         case .quoteNotFound:
@@ -50,6 +53,9 @@ private struct ConversationPrompts: ViewModifier {
             Button("Always Show") { model.setLinkPreviews(true) }
             Button("Never Show") { model.setLinkPreviews(false) }
             Button("Not Now", role: .cancel) {}
+        case .localNetwork(let id):
+            Button("Always Allow") { model.allowLocalNetwork(thenDownload: id) }
+            Button("Cancel", role: .cancel) {}
         case .failure(let id):
             Button("Try Again") { model.retry(id) }
             Button("Cancel", role: .cancel) {}

@@ -56,38 +56,59 @@ struct AddressPrefix: Hashable, Sendable {
     }
 }
 
-/// Which addresses link previews may connect to: public ones only.
+/// Which addresses link previews may connect to: public ones only. Received
+/// files may also reach the local network where their chat allows it (see
+/// `DownloadPolicy`), so an address is judged as public, local, or reserved
+/// (nothing a link should ever reach).
 enum AddressPolicy {
-    static let blockedIPv4 = [
-        "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16",
-        "172.16.0.0/12", "192.0.0.0/24", "192.0.2.0/24", "192.88.99.0/24", "192.168.0.0/16",
+    enum Verdict: Comparable {
+        case allowed, local, reserved
+    }
+
+    /// Ranges of private networks.
+    static let privateIPv4 = [
+        "10.0.0.0/8", "100.64.0.0/10", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16",
+    ].map(AddressPrefix.init)
+
+    static let reservedIPv4 = [
+        "0.0.0.0/8", "127.0.0.0/8", "192.0.0.0/24", "192.0.2.0/24", "192.88.99.0/24",
         "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "224.0.0.0/4",
         // Reserved, and the broadcast address 255.255.255.255.
         "240.0.0.0/4",
     ].map(AddressPrefix.init)
 
-    /// Ranges blocked outright. The ones that carry an IPv4 address
-    /// (mapped, compatible, NAT64, 6to4) are not here; see `embeddedIPv4`.
-    static let blockedIPv6 = [
-        "::/128", "::1/128", "fe80::/10", "fc00::/7", "ff00::/8", "fec0::/10", "2001:db8::/32", "100::/64",
+    static let privateIPv6 = ["fe80::/10", "fc00::/7", "fec0::/10"].map(AddressPrefix.init)
+
+    /// The ranges that carry an IPv4 address (mapped, compatible, NAT64,
+    /// 6to4) are not here; see `embeddedIPv4`.
+    static let reservedIPv6 = [
+        "::/128", "::1/128", "ff00::/8", "2001:db8::/32", "100::/64",
         // Teredo hides addresses behind obfuscation; not worth decoding.
         "2001::/32",
     ].map(AddressPrefix.init)
 
-    /// Whether a preview must not connect to `address`. `localPrefixes` are the
-    /// networks the device itself is on (see `LocalInterfaces`): a public
-    /// address inside one is still a neighbour, such as another machine in
-    /// the LAN's IPv6 /64, or a host behind a VPN.
-    static func isBlocked(_ address: IPAddress, localPrefixes: [AddressPrefix]) -> Bool {
-        if localPrefixes.contains(where: { $0.contains(address) }) { return true }
+    /// `localPrefixes` are the networks the device itself is on (see
+    /// `LocalInterfaces`): a public address inside one is still a neighbour,
+    /// such as another machine in the LAN's IPv6 /64, or a host behind a VPN.
+    /// Reserved ranges are checked first, as loopback is one of the device's
+    /// own networks too.
+    static func verdict(_ address: IPAddress, localPrefixes: [AddressPrefix]) -> Verdict {
+        let isNeighbour = localPrefixes.contains { $0.contains(address) }
         if address.isIPv4 {
-            return blockedIPv4.contains { $0.contains(address) }
+            if reservedIPv4.contains(where: { $0.contains(address) }) { return .reserved }
+            return isNeighbour || privateIPv4.contains(where: { $0.contains(address) }) ? .local : .allowed
         }
         let inner = embeddedIPv4(address)
         if !inner.isEmpty {
-            return inner.contains { isBlocked($0, localPrefixes: localPrefixes) }
+            return inner.map { verdict($0, localPrefixes: localPrefixes) }.reduce(isNeighbour ? .local : .allowed, max)
         }
-        return blockedIPv6.contains { $0.contains(address) }
+        if reservedIPv6.contains(where: { $0.contains(address) }) { return .reserved }
+        return isNeighbour || privateIPv6.contains(where: { $0.contains(address) }) ? .local : .allowed
+    }
+
+    /// Whether a preview must not connect to `address`.
+    static func isBlocked(_ address: IPAddress, localPrefixes: [AddressPrefix]) -> Bool {
+        verdict(address, localPrefixes: localPrefixes) != .allowed
     }
 
     private static let mapped = AddressPrefix("::ffff:0:0/96")
@@ -131,7 +152,10 @@ enum AddressPolicy {
 /// the LAN (mDNS for `.local`, search domains for single labels) is never
 /// resolved at all.
 enum HostPolicy {
-    static let blockedSuffixes = ["localhost", "local", "internal", "lan", "home.arpa", "intranet", "corp", "private"]
+    /// Names of the device itself, never fetched.
+    static let loopbackSuffixes = ["localhost"]
+    /// Names of the local network, which a chat may allow for its files.
+    static let localSuffixes = ["local", "internal", "lan", "home.arpa", "intranet", "corp", "private"]
 
     /// Lowercased, without trailing dots.
     static func normalize(_ host: String) -> String {
@@ -145,27 +169,40 @@ enum HostPolicy {
         case name(String)
     }
 
+    enum Check: Equatable {
+        case allowed(Kind)
+        /// A local network's name, which only some fetches may reach.
+        case local(Kind)
+        case refused
+    }
+
     /// The normalized host, or nil if it must not be fetched. IP literals are
     /// returned as such; whether their address is allowed is for `AddressPolicy`.
     static func classify(_ rawHost: String) -> Kind? {
+        if case .allowed(let kind) = check(rawHost) { kind } else { nil }
+    }
+
+    static func check(_ rawHost: String) -> Check {
         var host = rawHost
         if host.hasPrefix("["), host.hasSuffix("]") { host = String(host.dropFirst().dropLast()) }
         host = normalize(host)
         // No zone ids ("fe80::1%en0"): inet_pton takes them, and they name an interface.
-        guard !host.isEmpty, !host.contains("%") else { return nil }
-        if let literal = IPAddress(literal: host) { return .literal(literal) }
+        guard !host.isEmpty, !host.contains("%") else { return .refused }
+        if let literal = IPAddress(literal: host) { return .allowed(.literal(literal)) }
         // Anything with a colon that isn't a plain IPv6 literal, such as a zone id.
-        guard !host.contains(":") else { return nil }
+        guard !host.contains(":") else { return .refused }
 
         let allowed = Set("abcdefghijklmnopqrstuvwxyz0123456789-_.")
-        guard host.allSatisfy({ allowed.contains($0) }) else { return nil }
+        guard host.allSatisfy({ allowed.contains($0) }) else { return .refused }
         let labels = host.split(separator: ".", omittingEmptySubsequences: false)
-        guard labels.count >= 2, labels.allSatisfy({ !$0.isEmpty }) else { return nil }
+        guard labels.count >= 2, labels.allSatisfy({ !$0.isEmpty }) else { return .refused }
         // "127.1", "2130706433" and "0x7f.1" are IPv4 addresses to getaddrinfo.
         let last = labels.last!
-        guard !last.allSatisfy(\.isNumber), !last.hasPrefix("0x") else { return nil }
-        for suffix in blockedSuffixes where host == suffix || host.hasSuffix("." + suffix) { return nil }
-        return .name(host)
+        guard !last.allSatisfy(\.isNumber), !last.hasPrefix("0x") else { return .refused }
+        func isUnder(_ suffixes: [String]) -> Bool { suffixes.contains { host == $0 || host.hasSuffix("." + $0) } }
+        if isUnder(loopbackSuffixes) { return .refused }
+        if isUnder(localSuffixes) { return .local(.name(host)) }
+        return .allowed(.name(host))
     }
 }
 

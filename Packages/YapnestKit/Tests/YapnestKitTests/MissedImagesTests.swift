@@ -139,6 +139,46 @@ struct MissedImagesTests {
         #expect(try f.missed() == [failed])
     }
 
+    @Test func aFileRefusedForTheLocalNetworkIsNotSweptUntilTheChatAllowsIt() throws {
+        var f = Fixture()
+        try f.contact(alice, inRoster: true)
+        try f.contact(bob, inRoster: true)
+        let refused = try f.add(in: alice, from: alice, state: .localNetwork)
+        let elsewhere = try f.add(in: bob, from: bob, state: .localNetwork)
+        try f.db.writer.write { try $0.execute(sql: "UPDATE attachment SET autoDownloadAttempts = 3") }
+        #expect(try f.missed().isEmpty)
+
+        try f.db.setAllowsLocalNetwork(true, peer: alice)
+
+        #expect(try f.missed() == [refused])
+        #expect(try attempts(f, refused) == 0)
+        #expect(try f.db.attachment(messageId: elsewhere)?.state == .localNetwork)
+        #expect(try attempts(f, elsewhere) == 3)
+        // Forbidding it again changes no file.
+        try f.db.setAttachmentState(.localNetwork, messageId: refused)
+        try f.db.setAllowsLocalNetwork(false, peer: alice)
+        #expect(try f.db.attachment(messageId: refused)?.state == .localNetwork)
+    }
+
+    @Test func aDownloadThatReadTheChatBeforeItWasAllowedDoesNotUndoTheRearm() throws {
+        var f = Fixture()
+        try f.contact(alice, inRoster: true)
+        let file = try f.add(in: alice, from: alice)
+        #expect(try f.db.localNetworkAccess(messageId: file) == .reported)
+        try f.db.setAllowsLocalNetwork(true, peer: alice)
+        #expect(try f.db.localNetworkAccess(messageId: file) == .allowed)
+
+        // It finishes as refused after the chat was allowed.
+        try f.db.writer.write { try $0.execute(sql: "UPDATE attachment SET autoDownloadAttempts = 2") }
+        try f.db.setLocalNetworkRefused(messageId: file)
+        #expect(try f.db.attachment(messageId: file)?.state == .remote)
+        #expect(try attempts(f, file) == 0)
+
+        try f.db.setAllowsLocalNetwork(false, peer: alice)
+        try f.db.setLocalNetworkRefused(messageId: file)
+        #expect(try f.db.attachment(messageId: file)?.state == .localNetwork)
+    }
+
     @Test func aFailureThatWontPassIsNotSweptAgain() throws {
         var f = Fixture()
         try f.contact(alice, inRoster: true)
