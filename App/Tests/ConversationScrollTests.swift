@@ -82,6 +82,71 @@ struct ConversationScrollTests {
         #expect(f.model.scroll.messageID == anchor)
     }
 
+    /// Show more on a message far from the newest end holds the row the user
+    /// reads. Left to itself, the Mac's bottom-anchored list pushed what was
+    /// on screen up by all the message grew, towards the newest message.
+    @Test(arguments: [false, true])
+    func showMoreOnAnOldMessageKeepsTheReaderWhereTheyAre(flipped: Bool) async throws {
+        let f = try ConversationFixture(isFlipped: flipped)
+        try f.addMany(6)
+        let long = try f.add((1...60).map { "line \($0)" }.joined(separator: "\n"))
+        try f.addMany(23)
+        await f.start()
+        f.model.geometryChanged(geometry(flipped: flipped, distanceFromBottom: 3_000))
+        scrolledUp(f)
+        f.scrollRequestsAtOpen = f.model.scrollRevision
+
+        f.model.showWholeBody(of: long.id!)
+        #expect(f.model.rows.first { $0.id == long.id }?.content.text?.isCollapsed == false)
+        #expect(f.model.scrollRevision > f.scrollRequestsAtOpen)
+        #expect(f.model.scroll.messageID == f.rowIDs[5])
+    }
+
+    /// Flipped, the grown row is measured again over the next frames, and
+    /// the list can report being back at the newest end for one of them.
+    /// Letting the held newest messages go then brought them in, and the list
+    /// followed them down to the newest end, far from the message opened.
+    @Test func showMoreFarUpTheFlippedListKeepsHoldingTheNewest() async throws {
+        let f = try ConversationFixture(isFlipped: true)
+        try f.addMany(6)
+        let long = try f.add((1...60).map { "line \($0)" }.joined(separator: "\n"))
+        try f.addMany(23)
+        await f.start()
+        f.model.geometryChanged(geometry(flipped: true, distanceFromBottom: 3_000))
+        scrolledUp(f)
+        f.model.userStartedScrolling()
+        f.model.awayFromBottomChanged(true)
+        await eventually("the newest messages were never held") { f.model.isBounded }
+        f.model.scrollSettled()
+
+        f.model.showWholeBody(of: long.id!)
+        f.model.awayFromBottomChanged(false)
+        #expect(f.model.isBounded, "a one-frame report let the newest messages go")
+        f.model.awayFromBottomChanged(true)
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(f.model.isBounded)
+        #expect(f.model.isAwayFromBottom)
+
+        // Really back at the newest end, it lets go once that lasts.
+        f.model.geometryChanged(geometry(flipped: true, distanceFromBottom: 0))
+        f.model.awayFromBottomChanged(false)
+        await eventually("the newest messages were never let go") { !f.model.isBounded }
+        #expect(!f.model.isAwayFromBottom)
+    }
+
+    /// At the newest end there's nothing to hold: the list stays at its end.
+    @Test func showMoreAtTheNewestEndLeavesTheListAlone() async throws {
+        let f = try ConversationFixture(isFlipped: false)
+        try f.addMany(6)
+        let long = try f.add((1...60).map { "line \($0)" }.joined(separator: "\n"))
+        await f.start()
+        f.model.geometryChanged(geometry(flipped: false, distanceFromBottom: 0))
+        f.scrollRequestsAtOpen = f.model.scrollRevision
+
+        f.model.showWholeBody(of: long.id!)
+        #expect(notScrolled(f))
+    }
+
     /// A row added at the flipped list's newest end moves everything on
     /// screen by its height, which the scroll view can't be held against on
     /// iOS 27. So it waits below, counted, until the user is back down.

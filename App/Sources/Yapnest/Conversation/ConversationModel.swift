@@ -369,6 +369,11 @@ final class ConversationModel {
     @ObservationIgnored private var releasedCoastAt: Int64?
     /// Where `holdNewest` ended the window. Any other window replaces it.
     @ObservationIgnored private var heldEnd: MessageCursor?
+    /// When a long body was last opened. The lazy stack measures the grown
+    /// row again over the next frames, and the offset it reports meanwhile
+    /// can read as back at the newest end for a frame.
+    @ObservationIgnored private var reshapedAt: ContinuousClock.Instant?
+    static let reshapeSettling: Duration = .milliseconds(500)
     /// Moves with each `observeMessages`, so that an emission from an
     /// observation that has been replaced is ignored: it can arrive after the
     /// replacement was asked for, and carry a window nobody wants any more.
@@ -1341,7 +1346,13 @@ final class ConversationModel {
     /// Opens a long body that was cut short.
     func showWholeBody(of id: Int64) {
         guard showingWhole.insert(id).inserted else { return }
-        rebuildRows()
+        // Scrolled up, the row the user reads stays where it is, as for a
+        // preview that changes a row's height in `apply`. Otherwise the Mac's
+        // bottom-anchored list pushes what's on screen up by all the message
+        // grew, towards the newest end.
+        if hasLoaded, !isNearBottom || isBounded, !(isFlipped && followsBottom) { keepAnchorInPlace() }
+        reshapedAt = .now
+        withoutAnimation { rebuildRows() }
     }
 
     private func rebuildRows() {
@@ -2171,8 +2182,22 @@ final class ConversationModel {
     func awayFromBottomChanged(_ away: Bool) {
         guard away != isAwayFromBottom else { return }
         // A bubble growing for a frame reads as being away from the bottom.
-        // Hiding is immediate; showing waits to see that it lasts.
+        // Hiding is immediate, but for just after a long body opened; showing
+        // waits to see that it lasts.
         if !away {
+            // Letting the newest messages go while a row that just opened is
+            // measured again brought them in, and the list followed them down
+            // to the newest end. Then the report has to last, as for `away`,
+            // unless the user is the one moving the list.
+            if let reshapedAt, ContinuousClock.now - reshapedAt < Self.reshapeSettling, scrollPhase != .interacting {
+                tasks["away"] = Task { [weak self] in
+                    try? await Task.sleep(for: .milliseconds(150))
+                    guard let self, !Task.isCancelled, let geometry = self.geometry, !Self.isAway(geometry, flipped: isFlipped) else { return }
+                    self.reshapedAt = nil
+                    self.awayFromBottomChanged(false)
+                }
+                return
+            }
             isAwayFromBottom = false
             tasks.cancel("away")
             releaseNewest()
