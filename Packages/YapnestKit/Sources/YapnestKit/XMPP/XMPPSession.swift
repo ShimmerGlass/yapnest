@@ -3356,6 +3356,16 @@ public final class XMPPSession: @unchecked Sendable {
     func transmit(_ message: Message, to peer: JID, resend: Bool = false) {
         guard let id = message.remoteId else { return }
         let sendId = Redacted.id(id)
+        // Written while the chat was encrypted, and encryption is off now,
+        // most often because the contact has no OMEMO. The user chose
+        // encryption for it, so it never goes in the clear; trying to encrypt
+        // it again would only hold up, on the chat's send queue, what they
+        // wrote since, for as long as each try waits on their server.
+        if message.encryption == .omemo, message.writtenAt == nil, (try? database.isEncrypted(with: peer)) == false {
+            DiagLog.notice(.send, "Marked failed", .id("msg", sendId), .value("reason", SendFailure.encryption))
+            try? database.markFailed(conversationId: message.conversationId, remoteId: id, error: String(localized: "Not sent: it was written while encryption was on, and encryption is now off for this chat."))
+            return
+        }
         guard isConnected else {
             DiagLog.info(.send, "Send waits", .id("msg", sendId), .value("reason", SendSkip.offline))
             return
