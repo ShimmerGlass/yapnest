@@ -32,6 +32,48 @@ struct ConversationActionTests {
     }
 }
 
+struct ChatListOrderTests {
+    let database: AppDatabase
+    let ada = JID("ada@example.org")!, bob = JID("bob@example.org")!, cat = JID("cat@example.org")!
+
+    init() throws { database = try AppDatabase.inMemory() }
+
+    /// A chat that last spoke at `seconds`, read or not.
+    private func chat(_ peer: JID, at seconds: Double, unread: Bool) throws -> Int64 {
+        let id = try #require(try database.conversation(with: peer).id)
+        try database.insert(Message(conversationId: id, direction: .incoming, sender: peer, body: "hi", timestamp: Date(timeIntervalSince1970: seconds), remoteId: "\(peer)"))
+        if !unread { try database.markRead(conversationId: id) }
+        return id
+    }
+
+    private func order() throws -> [JID] { try database.chatList().map(\.conversation.peer) }
+
+    @Test func unreadChatsComeBeforeNewerReadOnes() throws {
+        _ = try chat(ada, at: 10, unread: true)
+        _ = try chat(bob, at: 30, unread: false)
+        _ = try chat(cat, at: 20, unread: true)
+        #expect(try order() == [cat, ada, bob])
+    }
+
+    @Test func pinnedChatsStayOnTopAndSortTheirUnreadFirst() throws {
+        let pinnedRead = try chat(ada, at: 30, unread: false)
+        let pinnedUnread = try chat(bob, at: 10, unread: true)
+        _ = try chat(cat, at: 40, unread: true)
+        try database.setPinned(true, conversationId: pinnedRead)
+        try database.setPinned(true, conversationId: pinnedUnread)
+        #expect(try order() == [bob, ada, cat])
+    }
+
+    @Test func aGroupThatNeverNotifiesKeepsItsPlace() throws {
+        _ = try chat(ada, at: 20, unread: false)
+        let room = JID("cake@rooms.example.org")!
+        let group = try database.joinGroupChat(room, nickname: "me")
+        try database.insert(Message(conversationId: group.conversationId, direction: .incoming, sender: bob, body: "hi", timestamp: Date(timeIntervalSince1970: 10), remoteId: "g1"))
+        try database.updateGroupChat(room) { $0.notify = .never }
+        #expect(try order() == [ada, room])
+    }
+}
+
 struct MarkUnreadTests {
     let bob = JID("bob@example.org")!
 

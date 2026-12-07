@@ -121,16 +121,19 @@ struct StorageTests {
         try db.insert(incoming(ca, body: "newer", remoteId: "a2", at: t0 + 10))
         try db.insert(Message(conversationId: cb.id!, direction: .outgoing, sender: me, body: "yo", timestamp: t0 + 20, remoteId: "b1"))
 
+        // Alice's unread chat comes before Bob's newer, read one.
         var list = try db.chatList()
-        #expect(list.map(\.conversation.peer) == [bob, alice])
-        #expect(list[1].title == "Alice")
-        #expect(list[1].lastMessage?.body == "newer")
-        #expect(list[1].unreadCount == 2)
-        #expect(list[0].title == "bob")
-        #expect(list[0].unreadCount == 0)
+        #expect(list.map(\.conversation.peer) == [alice, bob])
+        #expect(list[0].title == "Alice")
+        #expect(list[0].lastMessage?.body == "newer")
+        #expect(list[0].unreadCount == 2)
+        #expect(list[1].title == "bob")
+        #expect(list[1].unreadCount == 0)
 
+        // Once read, it goes back behind Bob's newer chat.
         try db.markRead(conversationId: ca.id!)
         list = try db.chatList()
+        #expect(list.map(\.conversation.peer) == [bob, alice])
         #expect(list[1].unreadCount == 0)
     }
 }

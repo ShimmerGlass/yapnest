@@ -59,7 +59,7 @@ public struct ChatListItem: Hashable, Sendable, Identifiable {
             uniquingKeysWith: { a, _ in a },
         )
 
-        return rows.map { row in
+        let items = rows.map { row in
             ChatListItem(
                 conversation: row.conversation,
                 contact: row.contact,
@@ -70,6 +70,21 @@ public struct ChatListItem: Hashable, Sendable, Identifiable {
                 notifyingUnreadCount: counts[row.conversation.id!]?.notifying ?? 0,
             )
         }
+        return unreadFirst(items)
+    }
+
+    /// Within pinned chats and within the rest, chats with unread messages
+    /// come first, newest activity first in each part. Only messages that
+    /// notify count: a group set never to notify would otherwise sit on top
+    /// for as long as its members talk.
+    static func unreadFirst(_ items: [ChatListItem]) -> [ChatListItem] {
+        // The database's order breaks ties, as `sort` isn't promised stable.
+        items.enumerated().sorted { a, b in
+            let left = (a.element.conversation.isPinned, a.element.notifyingUnreadCount > 0)
+            let right = (b.element.conversation.isPinned, b.element.notifyingUnreadCount > 0)
+            if left != right { return left.0 != right.0 ? left.0 : left.1 }
+            return a.offset < b.offset
+        }.map(\.element)
     }
 }
 
