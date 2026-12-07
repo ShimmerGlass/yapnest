@@ -91,7 +91,11 @@ struct LinkDetectorTests {
 
     @Test func findsTappableLinks() {
         let links = LinkDetector.links(in: "www.apple.com, bob@example.org, ftp://files.example")
-        #expect(links.map(\.url.scheme) == ["http", "mailto"])
+        // The system's detector picks the scheme of a link written without one:
+        // http on older systems, https on macOS 27.
+        #expect(links.count == 2)
+        #expect(["http", "https"].contains(links.first?.url.scheme))
+        #expect(links.last?.url.scheme == "mailto")
     }
 
     @Test func xmppLinksAreTappable() {
