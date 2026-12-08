@@ -72,10 +72,18 @@ enum AddressPolicy {
 
     static let reservedIPv4 = [
         "0.0.0.0/8", "127.0.0.0/8", "192.0.0.0/24", "192.0.2.0/24", "192.88.99.0/24",
-        "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "224.0.0.0/4",
+        "198.51.100.0/24", "203.0.113.0/24", "224.0.0.0/4",
         // Reserved, and the broadcast address 255.255.255.255.
         "240.0.0.0/4",
     ].map(AddressPrefix.init)
+
+    /// The benchmarking range, where proxy apps (Surge, Clash, Shadowrocket)
+    /// in "fake IP" mode answer every name, then carry the connection on by
+    /// name. Refusing it broke every fetch behind such an app, and nothing on
+    /// the internet uses it; HTTPS on a certificate valid for the link's name
+    /// still keeps a link from reaching a device that misuses it. Public even
+    /// inside a local prefix, since the app's tunnel sits in it too.
+    static let fakeIPv4 = AddressPrefix("198.18.0.0/15")
 
     static let privateIPv6 = ["fe80::/10", "fc00::/7", "fec0::/10"].map(AddressPrefix.init)
 
@@ -96,6 +104,7 @@ enum AddressPolicy {
         let isNeighbour = localPrefixes.contains { $0.contains(address) }
         if address.isIPv4 {
             if reservedIPv4.contains(where: { $0.contains(address) }) { return .reserved }
+            if fakeIPv4.contains(address) { return .allowed }
             return isNeighbour || privateIPv4.contains(where: { $0.contains(address) }) ? .local : .allowed
         }
         let inner = embeddedIPv4(address)
