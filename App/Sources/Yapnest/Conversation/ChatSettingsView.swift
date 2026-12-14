@@ -239,6 +239,7 @@ struct ChatSettingsView: View {
                                 }
                             }
                         }
+                        notificationIntervalPicker
                         if !peerCommandEntities.isEmpty {
                             NavigationLink {
                                 CommandsListView(
@@ -248,6 +249,10 @@ struct ChatSettingsView: View {
                             } label: {
                                 Label("Commands", systemImage: "terminal")
                             }
+                        }
+                    } footer: {
+                        if let notificationInterval {
+                            Text("After a notification, messages for the next \(Self.duration(notificationInterval)) arrive silently. They still count in the app's badge.")
                         }
                     }
                 }
@@ -510,6 +515,21 @@ struct ChatSettingsView: View {
         return entities
     }
 
+    private var notificationIntervalPicker: some View {
+        Picker(selection: Binding(get: { notificationInterval }, set: setNotificationInterval)) {
+            Text("Off").tag(Int?.none)
+            Text("Every 5 Minutes").tag(Int?.some(5))
+            Text("Every 15 Minutes").tag(Int?.some(15))
+            Text("Every Hour").tag(Int?.some(60))
+            // A value another version of the app synced, which this one doesn't offer.
+            if let minutes = notificationInterval, ![5, 15, 60].contains(minutes) {
+                Text("Every \(Self.duration(minutes))").tag(Int?.some(minutes))
+            }
+        } label: {
+            Label("Notify at Most", systemImage: "bell.badge")
+        }
+    }
+
     @ViewBuilder
     private func groupSections(_ group: GroupChat, probeNicks: [String]) -> some View {
         // A member who answered once may have left since.
@@ -524,18 +544,7 @@ struct ChatSettingsView: View {
             }
             .disabled(changeNotify.isBusy)
             if group.notify == .always {
-                Picker(selection: Binding(get: { notificationInterval }, set: setNotificationInterval)) {
-                    Text("Off").tag(Int?.none)
-                    Text("Every 5 Minutes").tag(Int?.some(5))
-                    Text("Every 15 Minutes").tag(Int?.some(15))
-                    Text("Every Hour").tag(Int?.some(60))
-                    // A value another version of the app synced, which this one doesn't offer.
-                    if let minutes = notificationInterval, ![5, 15, 60].contains(minutes) {
-                        Text("Every \(Self.duration(minutes))").tag(Int?.some(minutes))
-                    }
-                } label: {
-                    Label("Notify at Most", systemImage: "bell.badge")
-                }
+                notificationIntervalPicker
             }
             if room?.offersCommands == true || !presentNicks.isEmpty {
                 NavigationLink {

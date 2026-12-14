@@ -492,7 +492,7 @@ extension AppDatabase {
         }
     }
 
-    /// The minutes a group that notifies for every message stays silent after a notification; nil is off.
+    /// The minutes a chat (a group only when it notifies for every message) stays silent after a notification; nil is off.
     public func notificationInterval(peer: JID) throws -> Int? {
         try reader.read { db in try Self.existingConversation(db, peer: peer)?.notificationInterval }
     }

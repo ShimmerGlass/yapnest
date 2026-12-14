@@ -138,7 +138,7 @@ extension AppDatabase {
     static let notificationClockSlack: TimeInterval = 5 * 60
 
     /// `claimedAt` is set when the message is new to the claim, which holds a
-    /// group to its notification interval, and moves the interval on when
+    /// chat to its notification interval, and moves the interval on when
     /// the message notifies loudly. An edit only replaces what's shown.
     static func notification(_ db: Database, for message: Message, claimedAt now: Date? = nil) throws -> MessageNotification? {
         guard let id = message.id, let conversation = try Conversation.fetchOne(db, key: message.conversationId) else { return nil }
@@ -162,30 +162,7 @@ extension AppDatabase {
             let group = try GroupChat.filter(Column("conversationId") == conversation.id).fetchOne(db)
             switch group?.notify ?? .always {
             case .always:
-                // Compared with the claim's clock, not the message's, as it's
-                // when this device told the user.
-                if let now, let group, let minutes = conversation.notificationInterval {
-                    // A last time well ahead of now is from a clock set back
-                    // since, and would hold the group silent until it's
-                    // reached. Within a second it's this claim's own, stored
-                    // to the millisecond.
-                    let elapsed = conversation.lastLoudNotificationAt.map { now.timeIntervalSince($0) }
-                    if let elapsed, elapsed > -1, elapsed < TimeInterval(minutes) * 60 {
-                        isQuiet = !message.addressesMe
-                        if isQuiet {
-                            // Everything unread counts, as in the badge: a
-                            // group that notifies for every message has no
-                            // unread one that doesn't.
-                            heldCount = try Message.all()
-                                .inConversation(message.conversationId)
-                                .unread()
-                                .fetchCount(db)
-                        }
-                    }
-                    if !isQuiet {
-                        try Conversation.filter(key: message.conversationId).updateAll(db, Column("lastLoudNotificationAt").set(to: now))
-                    }
-                }
+                if group != nil { (isQuiet, heldCount) = try throttled(db, message, in: conversation, claimedAt: now) }
             case .onMention:
                 if group != nil { isQuiet = !message.addressesMe }
             case .never: isQuiet = true
@@ -205,6 +182,7 @@ extension AppDatabase {
                 isQuiet: isQuiet, heldCount: heldCount,
             )
         }
+        let (isQuiet, heldCount) = try throttled(db, message, in: conversation, claimedAt: now)
         let contact = try Contact.fetchOne(db, key: conversation.peer)
         let name = contact?.displayName ?? conversation.peer.shortName
         if let action { body = "\(name) \(action)" }
@@ -212,8 +190,35 @@ extension AppDatabase {
             messageId: id, peer: conversation.peer,
             title: name,
             subtitle: nil, body: body, timestamp: message.timestamp,
-            peerAvatarHash: contact?.avatarHash, sound: conversation.notificationSound,
+            peerAvatarHash: contact?.avatarHash,
+            isQuiet: isQuiet, heldCount: heldCount, sound: conversation.notificationSound,
         )
+    }
+
+    /// Holds a message new to a claim to its chat's notification interval:
+    /// within it, the message arrives silently, with the count of unread
+    /// messages its chat's notification then stands for. Outside it, or for a
+    /// message that addresses us in a group, it notifies and the interval
+    /// starts again. In a chat with one person every message is for us, so
+    /// none breaks the interval (`addressesMe` is only ever set in a group).
+    private static func throttled(
+        _ db: Database, _ message: Message, in conversation: Conversation, claimedAt now: Date?,
+    ) throws -> (isQuiet: Bool, heldCount: Int?) {
+        // Compared with the claim's clock, not the message's, as it's when
+        // this device told the user.
+        guard let now, let minutes = conversation.notificationInterval else { return (false, nil) }
+        // A last time well ahead of now is from a clock set back since, and
+        // would hold the chat silent until it's reached. Within a second it's
+        // this claim's own, stored to the millisecond.
+        let elapsed = conversation.lastLoudNotificationAt.map { now.timeIntervalSince($0) }
+        if let elapsed, elapsed > -1, elapsed < TimeInterval(minutes) * 60, !message.addressesMe {
+            // Everything unread counts, as in the badge: a chat that notifies
+            // for every message has no unread one that doesn't.
+            let unread = try Message.all().inConversation(message.conversationId).unread().fetchCount(db)
+            return (true, unread)
+        }
+        try Conversation.filter(key: message.conversationId).updateAll(db, Column("lastLoudNotificationAt").set(to: now))
+        return (false, nil)
     }
 
     /// Whether a group message is for us: it mentions us (XEP-0372), says

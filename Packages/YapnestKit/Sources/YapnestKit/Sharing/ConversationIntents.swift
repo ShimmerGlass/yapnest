@@ -168,9 +168,9 @@ extension MessageNotification {
         notifications.filter { !$0.isQuiet }
     }
 
-    /// Updates the loud notification of each group that has messages held back
+    /// Updates the loud notification of each chat that has messages held back
     /// by its notification interval, without a sound or a banner, to say how
-    /// many came in. A group whose loud notification was dismissed is left
+    /// many came in. A chat whose loud notification was dismissed is left
     /// alone: its messages stay silent.
     ///
     /// The notification then names the latest message, so a later correction

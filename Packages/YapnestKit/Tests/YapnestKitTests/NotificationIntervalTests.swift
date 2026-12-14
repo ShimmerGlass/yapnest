@@ -155,6 +155,29 @@ struct NotificationIntervalTests {
         #expect(quiet(claimed) == [false, true, false, false, false, false])
     }
 
+    @Test func aChatWithOnePersonIsHeldToItsIntervalToo() throws {
+        let chat = try db.conversation(with: alice)
+        try db.setNotificationInterval(15, peer: alice)
+        _ = try db.claimNotifications()
+        let start = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded())
+        func incoming(_ body: String, at date: Date = Date()) throws {
+            var message = Message(conversationId: chat.id!, direction: .incoming, sender: alice, body: body, remoteId: UUID().uuidString)
+            message.timestamp = date
+            try db.insert(message)
+        }
+        try incoming("one")
+        let first = try db.claimNotifications(now: start)
+        #expect(quiet(first) == [false])
+        #expect(first.map(\.heldCount) == [nil])
+        try incoming("two")
+        let second = try db.claimNotifications(now: start.addingTimeInterval(14 * 60))
+        #expect(quiet(second) == [true])
+        #expect(second.map(\.heldCount) == [2])
+        #expect(try lastLoud(chat) == start)
+        try incoming("three", at: start.addingTimeInterval(15 * 60))
+        #expect(try quiet(db.claimNotifications(now: start.addingTimeInterval(15 * 60))) == [false])
+    }
+
     @Test func theIntervalSyncsButTheLastLoudTimeDoesNot() throws {
         let chat = try group(room)
         _ = try db.claimNotifications()
